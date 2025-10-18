@@ -163,46 +163,54 @@ async function main() {
 
     console.log(`Course ID: ${courseId}`);
 
-    // Fetch course content
+    // Fetch course content with pagination
     console.log('Fetching course content...');
-    const apiUrl = `https://www.udemy.com/api-2.0/courses/${courseId}/subscriber-curriculum-items/?page_size=200&fields%5Blecture%5D=title,object_index,is_published,sort_order,created,asset,supplementary_assets,is_free&fields%5Bquiz%5D=title,object_index,is_published,sort_order,type&fields%5Bpractice%5D=title,object_index,is_published,sort_order&fields%5Bchapter%5D=title,object_index,is_published,sort_order&fields%5Basset%5D=title,filename,asset_type,status,time_estimation,is_external,transcript,captions&caching_intent=True`;
-
-    let courseJson = null;
+    let allResults = [];
+    let nextUrl = `https://www.udemy.com/api-2.0/courses/${courseId}/subscriber-curriculum-items/?page_size=100&fields%5Blecture%5D=title,object_index,is_published,sort_order,created,asset,supplementary_assets,is_free&fields%5Bquiz%5D=title,object_index,is_published,sort_order,type&fields%5Bpractice%5D=title,object_index,is_published,sort_order&fields%5Bchapter%5D=title,object_index,is_published,sort_order&fields%5Basset%5D=title,filename,asset_type,status,time_estimation,is_external,transcript,captions&caching_intent=True`;
     const maxAttempts = 3;
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      console.log(`Attempt ${attempt} to fetch course content...`);
-      try {
-        await page.goto(apiUrl, { waitUntil: 'networkidle2', timeout: 60000 });
-        await new Promise(resolve => setTimeout(resolve, 2000));
+    while (nextUrl) {
+      let success = false;
+      for (let attempt = 1; attempt <= maxAttempts && !success; attempt++) {
+        console.log(`Attempt ${attempt} to fetch course content from page...`);
+        try {
+          await page.goto(nextUrl, { waitUntil: 'networkidle2', timeout: 60000 });
+          await new Promise(resolve => setTimeout(resolve, 2000));
 
-        const rawBody = await page.evaluate(() => document.body.innerText);
+          const rawBody = await page.evaluate(() => document.body.innerText);
 
-        if (rawBody.trim().startsWith('<!DOCTYPE html>')) {
-          throw new Error('HTML response received instead of JSON');
+          if (rawBody.trim().startsWith('<!DOCTYPE html>')) {
+            throw new Error('HTML response received instead of JSON');
+          }
+
+          const courseJson = JSON.parse(rawBody);
+
+          if (courseJson && courseJson.results) {
+            allResults = allResults.concat(courseJson.results);
+            nextUrl = courseJson.next;
+            success = true;
+          } else {
+            throw new Error('JSON parsed but no results key found');
+          }
+        } catch (err) {
+          console.warn(`[Attempt ${attempt}] Failed to fetch course content: ${err.message}`);
+          if (attempt < maxAttempts) {
+            console.log('Retrying in 5 seconds...');
+            await new Promise(resolve => setTimeout(resolve, 5000));
+          } else {
+            throw new Error('Could not retrieve course content. Make sure you have access to this course and try again.');
+          }
         }
-
-        courseJson = JSON.parse(rawBody);
-
-        if (courseJson && courseJson.results) {
-          break; // success
-        } else {
-          throw new Error('JSON parsed but no results key found');
-        }
-      } catch (err) {
-        console.warn(`[Attempt ${attempt}] Failed to fetch course content: ${err.message}`);
-        if (attempt < maxAttempts) {
-          console.log('Retrying in 5 seconds...');
-          await new Promise(resolve => setTimeout(resolve, 5000));
-        } else {
-          throw new Error('Could not retrieve course content. Make sure you have access to this course and try again.');
-        }
+      }
+      if (!success) {
+        // If all attempts for a page fail, break the loop
+        break;
       }
     }
 
     // Process course structure
     console.log('Processing course structure...');
-    const courseStructure = processCourseStructure(courseJson.results);
+    const courseStructure = processCourseStructure(allResults);
 
     // Generate CONTENTS.txt
     console.log('Generating CONTENTS.txt...');
